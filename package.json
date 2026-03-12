@@ -1,0 +1,19 @@
+{
+  "name": "inspire-recorder",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev:desktop": "pnpm --filter desktop dev",
+    "dev:server": "pnpm --filter server dev",
+    "build:desktop": "pnpm --filter desktop build",
+    "build:server": "pnpm --filter server build",
+    "build:shared": "pnpm --filter shared build"
+  },
+  "devDependencies": {
+    "typescript": "^5.4.0"
+  },
+  "engines": {
+    "node": ">=18.0.0",
+    "pnpm": ">=8.0.0"
+  }
+}

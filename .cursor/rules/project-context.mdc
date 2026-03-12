@@ -1,0 +1,121 @@
+---
+description: Inspire Recorder 项目核心背景与约定，在任何时候都应遵循
+globs: ["**/*"]
+alwaysApply: true
+---
+
+# Inspire Recorder — 项目规则
+
+## 项目路径
+
+- **项目根目录**：`/home/jianxing/coding/inspire_recorder`（monorepo 根）
+- **前端（Electron + React）**：`/home/jianxing/coding/inspire_recorder/apps/desktop`
+- **后端（NestJS）**：`/home/jianxing/coding/inspire_recorder/apps/server`
+- **共享类型**：`/home/jianxing/coding/inspire_recorder/packages/shared`
+
+## 技术栈
+
+### 前端
+- Electron（electron-vite react-ts 模板）
+- React + TypeScript
+- TailwindCSS + shadcn/ui
+- better-sqlite3（本地 SQLite 存储）
+- Zustand（状态管理）
+- @tanstack/react-query（异步状态）
+- react-router-dom（路由）
+- uiohook-napi（全局鼠标事件）
+- msgpackr（数据同步编解码）
+- pnpm workspace（monorepo）
+
+### 后端
+- NestJS + TypeScript
+- TypeORM + PostgreSQL
+- @nestjs/jwt + @nestjs/passport（JWT 认证）
+- @nestjs/schedule（定时任务）
+- @anthropic-ai/sdk（单条 LLM 摘要）
+- @anthropic-ai/claude-agent-sdk（区间总结 Agent Loop）
+- msgpackr（同步编解码）
+- nodemailer（邮件）
+- bull（任务队列）
+
+## 核心数据库表（SQLite，前端本地）
+
+### records 表
+```sql
+CREATE TABLE records (
+  id TEXT PRIMARY KEY,
+  content TEXT NOT NULL,
+  type TEXT NOT NULL,  -- 'text'|'image'|'screenshot'|'url'
+  size_bytes INTEGER DEFAULT 0,
+  weight INTEGER DEFAULT 5,  -- 重要程度 1-10
+  summary TEXT,
+  tags TEXT DEFAULT '[]',
+  source_app TEXT,
+  source_url TEXT,
+  image_local_path TEXT,
+  image_remote_url TEXT,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  edit_source TEXT DEFAULT 'auto',  -- 'auto'=LLM更新 | 'manual'=用户手动
+  llm_status TEXT DEFAULT 'pending',  -- 'pending'|'processing'|'completed'|'failed'|'skipped'
+  sync_status TEXT DEFAULT 'pending',  -- 'pending'|'synced'|'failed'
+  synced_at DATETIME,
+  server_id TEXT,
+  is_locked INTEGER DEFAULT 0,
+  is_deleted INTEGER DEFAULT 0
+);
+```
+
+### task_queue 表
+```sql
+CREATE TABLE task_queue (
+  id TEXT PRIMARY KEY,
+  type TEXT NOT NULL,  -- 'llm_summarize'|'sync_upload'|'sync_download'|'image_upload'
+  record_id TEXT,
+  status TEXT DEFAULT 'pending',
+  priority INTEGER DEFAULT 5,
+  attempts INTEGER DEFAULT 0,
+  max_attempts INTEGER DEFAULT 3,
+  next_retry_at DATETIME,
+  error TEXT,
+  payload TEXT DEFAULT '{}',
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+```
+
+## IPC Channel 命名约定
+- `record:create` / `record:list` / `record:get` / `record:update` / `record:delete`
+- `task:list` / `task:queue-update`（Main 推送给 Renderer）
+- `settings:get` / `settings:set`
+- `sync:push` / `sync:pull`
+- `window:api`（Renderer 通过 `window.api.xxx` 调用所有 IPC）
+
+## LLM 调用策略
+1. 优先调用后端 `/api/llm/summarize`（服务端统一管理 Key）
+2. 网络不通或未登录时，降级使用客户端本地配置的 API Key 直接调用
+
+## 数据同步协议
+- 编码格式：MessagePack（msgpackr）
+- 上行：`POST /api/sync/push` — body: `{ records: Delta[], lastSyncAt }`
+- 下行：`GET /api/sync/pull?since=` — response: `{ records: ServerRecord[], syncedAt }`
+- 冲突解决：`edit_source='manual'` > `edit_source='auto'`（按 `updated_at` 比较）
+
+## 区间总结层级链
+```
+原始记录 → daily → weekly → biweekly → monthly → quarterly → yearly
+```
+每级生成 `content`（完整）和 `brief`（100字内，供上层引用）
+
+## 用户 Level 限制
+- 免费用户：最多1项总结订阅
+- Pro：最多3项
+- Enterprise：无限制
+
+## 开发注意事项
+- 所有 IPC channel 名称和类型集中在 `packages/shared/src/ipc-types.ts`
+- 共享 TypeScript 类型在 `packages/shared/src/types/` 目录
+- better-sqlite3 需要 electron-rebuild 重新编译 native 模块
+- uiohook-napi 同样需要 native rebuild
+- TaskWorker 启动时必须将 `status='processing'` 的任务重置为 `'pending'`（崩溃恢复机制）
+- 窗口关闭事件拦截为 `hide`，不真正退出应用
